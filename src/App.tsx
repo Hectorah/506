@@ -58,8 +58,8 @@ function InvitationExperience() {
       afterPlan: persisted.afterPlan,
       metrics,
     })
-      .then((ok) => {
-        if (ok) {
+      .then((result) => {
+        if (result.ok) {
           markNotificationSent();
         }
       })

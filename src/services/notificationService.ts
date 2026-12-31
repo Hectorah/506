@@ -6,12 +6,18 @@ interface NotificationPayload {
   metrics: TelemetryMetrics;
 }
 
+export interface NotificationResult {
+  ok: boolean;
+  provider: 'web3forms' | 'formsubmit';
+  message: string;
+}
+
 function formatPlanSummary(afterPlan: AfterPlanSelection): string {
   if (afterPlan.category === 'comer') {
     if (afterPlan.foodOption === 'otro' && afterPlan.customFoodText?.trim()) {
-      return `Ir a comer → ${afterPlan.customFoodText.trim()}`;
+      return `Ir a comer -> ${afterPlan.customFoodText.trim()}`;
     }
-    return `Ir a comer → ${afterPlan.foodLabel ?? 'Sin especificar'}`;
+    return `Ir a comer -> ${afterPlan.foodLabel ?? 'Sin especificar'}`;
   }
   return 'Beber algo y bailar';
 }
@@ -30,13 +36,13 @@ function formatLocalDateTime(iso?: string): string {
 
 /**
  * Envía el resumen completo de las respuestas e interacciones de Kelly al correo de Héctor.
- * - Si está configurada VITE_WEB3FORMS_ACCESS_KEY, utiliza Web3Forms.
- * - Por defecto (zero-config), utiliza FormSubmit AJAX directo a hectorher149@gmail.com.
+ * - Si está configurada VITE_WEB3FORMS_ACCESS_KEY, utiliza Web3Forms (100% directo).
+ * - Por defecto, utiliza FormSubmit AJAX directo a hectorher149@gmail.com (sin codificar el "@").
  */
 export async function sendInvitationSummaryEmail({
   afterPlan,
   metrics,
-}: NotificationPayload): Promise<boolean> {
+}: NotificationPayload): Promise<NotificationResult> {
   const { recipientEmail, web3formsAccessKey } = INVITATION_CONFIG.notification;
   const planSummary = formatPlanSummary(afterPlan);
   const totalSeconds = Object.values(metrics.stepDurationsSeconds).reduce(
@@ -44,17 +50,18 @@ export async function sendInvitationSummaryEmail({
     0,
   );
 
+  // Claves limpias sin comillas ni caracteres especiales para compatibilidad total
   const reportFields = {
-    Cita: `${INVITATION_CONFIG.movieTitle} — ${INVITATION_CONFIG.dateDisplay}, ${INVITATION_CONFIG.timeDisplay}`,
-    'Plan elegido post-cine': planSummary,
-    'Nota adicional de Kelly': afterPlan.extraNote?.trim() || 'Ninguna',
-    'Intentos de presionar "Kelly"': `${metrics.kellyDodgeAttempts} veces`,
-    'Intentos de presionar "No"': `${metrics.noButtonClicks} veces`,
-    'Toques en el corazón inicial': `${metrics.heartTaps} toques`,
-    'Tiempo total interactuando': `${totalSeconds} segundos`,
-    'Inicio de la invitación': formatLocalDateTime(metrics.startedAt),
-    'Finalización': formatLocalDateTime(metrics.completedAt),
-    'Dispositivo': metrics.deviceInfo,
+    Cita: `${INVITATION_CONFIG.movieTitle} - ${INVITATION_CONFIG.dateDisplay}, ${INVITATION_CONFIG.timeDisplay}`,
+    Plan_elegido_post_cine: planSummary,
+    Nota_adicional_de_Kelly: afterPlan.extraNote?.trim() || 'Ninguna',
+    Intentos_de_presionar_Kelly: `${metrics.kellyDodgeAttempts} veces`,
+    Intentos_de_presionar_No: `${metrics.noButtonClicks} veces`,
+    Toques_en_el_corazon: `${metrics.heartTaps} toques`,
+    Tiempo_total: `${totalSeconds} segundos`,
+    Inicio: formatLocalDateTime(metrics.startedAt),
+    Finalizacion: formatLocalDateTime(metrics.completedAt),
+    Dispositivo: metrics.deviceInfo,
   };
 
   try {
@@ -67,35 +74,58 @@ export async function sendInvitationSummaryEmail({
         },
         body: JSON.stringify({
           access_key: web3formsAccessKey.trim(),
-          subject: `✨ Kelly completó tu invitación 506 (${planSummary})`,
-          from_name: 'Invitación 506',
+          subject: `Kelly completo tu invitacion 506 (${planSummary})`,
+          from_name: 'Invitacion 506',
           ...reportFields,
         }),
       });
-      return response.ok;
+      const data = (await response.json().catch(() => ({}))) as {
+        success?: boolean;
+        message?: string;
+      };
+      return {
+        ok: response.ok && Boolean(data.success),
+        provider: 'web3forms',
+        message: data.message ?? (response.ok ? 'Enviado con Web3Forms' : `HTTP ${response.status}`),
+      };
     }
 
-    // Fallback directo al correo vía FormSubmit AJAX (sin backend)
-    const response = await fetch(
-      `https://formsubmit.co/ajax/${encodeURIComponent(recipientEmail)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          _subject: `✨ Kelly completó tu invitación 506 (${planSummary})`,
-          _template: 'table',
-          _captcha: 'false',
-          ...reportFields,
-        }),
+    // IMPORTANTE: FormSubmit requiere el "@" literal en la URL (no encodeURIComponent)
+    const response = await fetch(`https://formsubmit.co/ajax/${recipientEmail}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
       },
-    );
+      body: JSON.stringify({
+        _subject: `Kelly completo tu invitacion 506 (${planSummary})`,
+        _template: 'table',
+        _captcha: 'false',
+        ...reportFields,
+      }),
+    });
 
-    return response.ok;
-  } catch {
-    return false;
+    const data = (await response.json().catch(() => ({}))) as {
+      success?: boolean | string;
+      message?: string;
+    };
+
+    const isSuccess =
+      response.ok && (data.success === true || data.success === 'true');
+
+    return {
+      ok: isSuccess,
+      provider: 'formsubmit',
+      message:
+        data.message ??
+        (isSuccess ? 'Correo enviado correctamente.' : `Respuesta HTTP ${response.status}`),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      provider: web3formsAccessKey.trim().length > 0 ? 'web3forms' : 'formsubmit',
+      message: err instanceof Error ? err.message : 'Error de red al enviar correo',
+    };
   }
 }
 
