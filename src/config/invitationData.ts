@@ -30,7 +30,9 @@ export const INVITATION_CONFIG = {
      * puedes colocarla en .env como VITE_WEB3FORMS_ACCESS_KEY=...
      * Si se deja vacío, la app enviará automáticamente vía FormSubmit AJAX directo a hectorher149@gmail.com.
      */
-    web3formsAccessKey: (import.meta.env.VITE_WEB3FORMS_ACCESS_KEY as string | undefined) ?? '',
+    web3formsAccessKey:
+      (import.meta.env.VITE_WEB3FORMS_ACCESS_KEY as string | undefined) ||
+      '11670745-7242-46c7-95e9-9b7821c7af1a',
     /**
      * Opcional: número de WhatsApp en formato internacional sin "+" (ej: 584121234567).
      * Si lo defines en .env como VITE_WHATSAPP_NUMBER, se mostrará un botón discreto
